@@ -23,28 +23,10 @@ void BitWriter::flush(){
     }
 }
 
-static void writeU32(vector<Byte>& v,uint32_t x){
-    v.push_back(x & 0xFF);
-    v.push_back(x >> 8);
-    v.push_back(x >> 16);
-    v.push_back(x >> 24);
-}
-static void writeU64(vector<Byte>& v,Count x){
-    for(int i = 0; i < 8; ++i){
-        v.push_back((x >> (8*i)) & 0xFF);
-    }
-}
-static void readU32(const std::vector<Byte>& v,size_t& pos){
-    uint32_t x =0;
-    for(int i=0;i<4;++i){
-        x |= uint32_t(v[pos++]) << (8*i);
-    }
-    return;
-}
-static void readU64(const std::vector<Byte>& v,size_t& pos){
-    Count x = 0;
-    for(int i=0;i<8;++i){
-        x |= Count(v[pos++]) << (8*i);
-    }
-    return;
+bool BitReader::readerBit(int& bit) {
+    if (bitPos >= in.size() * 8)
+        return false;
+    bit = (in[bitPos >> 3] >> (7 - (bitPos & 7))) & 1;
+    ++bitPos;
+    return true;
 }
