@@ -7,6 +7,7 @@
 #include <unordered_map>
 #include <vector>
 #include <stdexcept>
+#include <functional>
 
 namespace huftre
 {
@@ -176,4 +177,24 @@ inline std::string decode(const std::string& bits, const Node<Byte>* root)
     return result;
 }
 
+// 新增一个基于回调的前序遍历，用来提取编码
+inline void traverseAndExtractCodes(
+    const Node<Byte>* root,
+    std::string code,
+    std::unordered_map<Byte, std::string>& codes,
+    const std::function<void(Byte, uint64_t, const std::string&)>& callback = nullptr)
+{
+    if (!root) return;
+
+    if (!root->left && !root->right) {
+        std::string finalCode = code.empty() ? "0" : code;
+        codes[root->data] = finalCode;
+        if (callback) {
+            callback(root->data, root->freq, finalCode);
+        }
+        return;
+    }
+    traverseAndExtractCodes(root->left, code + "0", codes, callback);
+    traverseAndExtractCodes(root->right, code + "1", codes, callback);
+}
 } // namespace huftre

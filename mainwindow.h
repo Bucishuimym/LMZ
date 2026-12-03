@@ -3,11 +3,14 @@
 
 #include <QMainWindow>
 
-QT_BEGIN_NAMESPACE
-namespace Ui {
-class MainWindow;
+class QLineEdit;
+class QProgressBar;
+class QPushButton;
+class QTextEdit;
+
+namespace lmz {
+struct HuffmanInfo;
 }
-QT_END_NAMESPACE
 
 class MainWindow : public QMainWindow
 {
@@ -15,9 +18,26 @@ class MainWindow : public QMainWindow
 
 public:
     explicit MainWindow(QWidget *parent = nullptr);
-    ~MainWindow() override;
+
+private slots:
+    void chooseInput();
+    void chooseOutput();
+    void runCompress();
+    void runDecompress();
 
 private:
-    Ui::MainWindow *ui;
+    void log(const QString &msg, const QString &color = QString());
+    void logHtml(const QString &html);
+    void animatePhase(const QString &base, const QString &color);
+    void showHuffmanInfo(const lmz::HuffmanInfo &info, bool compressMode);
+    bool runOperation(bool compressMode);
+
+    QLineEdit *m_inputEdit;
+    QLineEdit *m_outputEdit;
+    QTextEdit *m_logEdit;
+    QProgressBar *m_progressBar;
+    QPushButton *m_compressButton;
+    QPushButton *m_decompressButton;
 };
+
 #endif // MAINWINDOW_H

@@ -14,7 +14,6 @@ qt_add_executable(LMZ
     main.cpp
     mainwindow.cpp
     mainwindow.h
-    mainwindow.ui
     lmz.cpp
     HuffmanTree.h
     LMZ.h

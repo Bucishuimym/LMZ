@@ -1,20 +1,31 @@
-#include <string>
-#include "LMZ.h"
-#include "HuffmanTree.h"
-#include "bitwriteandreadr.h"
 #include <array>
 #include <cstdint>
 #include <cstring>
+#include <filesystem>
 #include <iostream>
+#include <string>
 #include <unordered_map>
 #include <vector>
-#include "FileWR.h"
+
+#include "LMZ.h"
+#include "HuffmanTree.h"
+#include "bitwriteandreadr.h"
+#include "filewr.h"
 
 using namespace huftre;
 using namespace std;
 
 namespace lmz {
 namespace {
+
+void reportError(std::string* err, const std::string& msg)
+{
+    if (err) {
+        *err = msg;
+    } else {
+        std::cerr << msg << "\n";
+    }
+}
 
 void writeU32(std::vector<Byte>& v, std::uint32_t x)
 {
@@ -49,7 +60,7 @@ Count readU64(const std::vector<Byte>& v, std::size_t& pos)
     return x;
 }
 
-// padBits ÒªÏÈÁôÎ»ÖÃ¡¢±àÂëÍê²ÅÖªµÀÖµ£¬ËùÒÔ»ØÌî£¬²»ÕûÌå°áÒ»´ÎÕıÎÄ
+// padBits è¦å…ˆç•™ä½ç½®ã€ç¼–ç å®Œæ‰çŸ¥é“å€¼ï¼Œæ‰€ä»¥å›å¡«ï¼Œä¸æ•´ä½“æ¬ä¸€æ¬¡æ­£æ–‡
 void patchU32(std::vector<Byte>& v, std::size_t at, std::uint32_t x)
 {
     for (int i = 0; i < 4; ++i) {
@@ -57,7 +68,7 @@ void patchU32(std::vector<Byte>& v, std::size_t at, std::uint32_t x)
     }
 }
 
-// ½¨Ê÷Ö®ºóÈÎºÎÒ»Ìõ³ö´íÂ·¾¶¶¼Òª°ÑÊ÷ÊÍ·Åµô
+// å»ºæ ‘ä¹‹åä»»ä½•ä¸€æ¡å‡ºé”™è·¯å¾„éƒ½è¦æŠŠæ ‘é‡Šæ”¾æ‰
 struct TreeGuard
 {
     Node<Byte>* p;
@@ -69,16 +80,19 @@ struct TreeGuard
 
 } // namespace
 
-bool compressFile(const std::string& inPath, const std::string& outPath)
+bool compressFile(const std::filesystem::path& inPath,
+                  const std::filesystem::path& outPath,
+                  std::string* err,
+                  HuffmanInfo* info)
 {
     std::vector<Byte> data;
     if (!FileWR::readFile(inPath, data)) {
-        std::cerr << "read error: " << inPath << "\n";
+        reportError(err, "read error: " + inPath.u8string());
         return false;
     }
 
     if (data.size() > 0xFFFFFFFFULL) {
-        std::cerr << "big big big! so big.\n";
+        reportError(err, "input file too large (over 4 GiB)");
         return false;
     }
 
@@ -95,15 +109,19 @@ bool compressFile(const std::string& inPath, const std::string& outPath)
         writeU32(out, static_cast<std::uint32_t>(freq[i]));
     }
     const std::size_t padAt = out.size();   // == HEADER_SIZE - 4
-    writeU32(out, 0);                       // Ìî³äÎ»ÊıµÄÕ¼Î»
+    writeU32(out, 0);                       // å¡«å……ä½æ•°çš„å ä½
     if (out.size() != HEADER_SIZE) {
-        std::cerr << "header size mismatch.\n";
+        reportError(err, "internal error: header size mismatch");
         return false;
     }
 
     if (data.empty()) {
+        if (info) {
+            info->freq = freq;
+            info->codes.clear();
+        }
         if (!FileWR::writeFile(outPath, out)) {
-            std::cerr << "write error: " << outPath << "\n";
+            reportError(err, "write error: " + outPath.u8string());
             return false;
         }
         return true;
@@ -111,7 +129,7 @@ bool compressFile(const std::string& inPath, const std::string& outPath)
 
     Node<Byte>* root = huftre::buildTree(freq);
     if (!root) {
-        std::cerr << "NO data to build tree!\n";
+        reportError(err, "no data to build Huffman tree");
         return false;
     }
     TreeGuard guard(root);
@@ -119,14 +137,19 @@ bool compressFile(const std::string& inPath, const std::string& outPath)
     std::unordered_map<Byte, std::string> codes;
     huftre::generateCodes(root, "", codes);
 
+    if (info) {
+        info->freq = freq;
+        info->codes = codes;
+    }
+
     Count bits = 0;
     {
         BitWriter bw(out);
         for (Byte pir : data) {
             auto it = codes.find(pir);
             if (it == codes.end()) {
-                std::cerr << "symbol not in code table: "
-                          << static_cast<int>(pir) << "\n";
+                reportError(err, "symbol not in code table: "
+                                + std::to_string(static_cast<int>(pir)));
                 return false;
             }
             for (char bitChar : it->second) {
@@ -139,37 +162,40 @@ bool compressFile(const std::string& inPath, const std::string& outPath)
 
     const Count payloadBytes = static_cast<Count>(out.size() - HEADER_SIZE);
     if (payloadBytes * 8 < bits) {
-        std::cerr << "internal error: payload shorter than code length.\n";
+        reportError(err, "internal error: payload shorter than code length");
         return false;
     }
     const Count pad = payloadBytes * 8 - bits;
     if (pad > 7) {
-        std::cerr << "internal error: bad padding " << pad << ".\n";
+        reportError(err, "internal error: bad padding " + std::to_string(pad));
         return false;
     }
     patchU32(out, padAt, static_cast<std::uint32_t>(pad));
 
     if (!FileWR::writeFile(outPath, out)) {
-        std::cerr << "write error: " << outPath << "\n";
+        reportError(err, "write error: " + outPath.u8string());
         return false;
     }
     return true;
 }
 
-bool decompressFile(const std::string& inPath, const std::string& outPath)
+bool decompressFile(const std::filesystem::path& inPath,
+                    const std::filesystem::path& outPath,
+                    std::string* err,
+                    HuffmanInfo* info)
 {
     std::vector<Byte> in;
     if (!FileWR::readFile(inPath, in)) {
-        std::cerr << "read error: " << inPath << "\n";
+        reportError(err, "read error: " + inPath.u8string());
         return false;
     }
 
     if (in.size() < HEADER_SIZE) {
-        std::cerr << "not a huf archive: too short.\n";
+        reportError(err, "not a LMZ archive: file too short");
         return false;
     }
     if (std::memcmp(in.data(), MAGIC, 4) != 0) {
-        std::cerr << "bad magic, not a huf archive.\n";
+        reportError(err, "not a LMZ archive: bad magic");
         return false;
     }
 
@@ -183,73 +209,83 @@ bool decompressFile(const std::string& inPath, const std::string& outPath)
 
     const std::uint32_t pad = readU32(in, pos);
     if (pad > 7) {
-        std::cerr << "bad padding field: " << pad << ".\n";
+        reportError(err, "bad padding field: " + std::to_string(pad));
         return false;
     }
 
     if (origSize == 0) {
+        if (info) {
+            info->freq = freq;
+            info->codes.clear();
+        }
         std::vector<Byte> empty;
         if (!FileWR::writeFile(outPath, empty)) {
-            std::cerr << "write error: " << outPath << "\n";
+            reportError(err, "write error: " + outPath.u8string());
             return false;
         }
         return true;
     }
 
     if (origSize > 0xFFFFFFFFULL) {
-        std::cerr << "archive claims too big a file: " << origSize << ".\n";
+        reportError(err, "archive claims too big a file: " + std::to_string(origSize));
         return false;
     }
 
     const Count payloadBits = Count(in.size() - HEADER_SIZE) * 8;
     if (payloadBits < pad) {
-        std::cerr << "truncated payload.\n";
+        reportError(err, "truncated payload");
         return false;
     }
     const Count bitsAvail = payloadBits - pad;
 
     Node<Byte>* root = huftre::buildTree(freq);
     if (!root) {
-        std::cerr << "archive has empty code table.\n";
+        reportError(err, "archive has empty code table");
         return false;
     }
     TreeGuard guard(root);
 
+    if (info) {
+        info->freq = freq;
+        info->codes.clear();
+        huftre::generateCodes(root, "", info->codes);
+    }
+
     std::vector<Byte> out;
     out.reserve(static_cast<std::size_t>(origSize));
 
-    // Ö»ÓĞÒ»ÖÖ·ûºÅÊ±Ê÷ÊÇµ¥Ò¶×Ó£¬Ò»ÂÉ°´¸Ã·ûºÅÆÌÂú
+    // åªæœ‰ä¸€ç§ç¬¦å·æ—¶æ ‘æ˜¯å•å¶å­ï¼Œä¸€å¾‹æŒ‰è¯¥ç¬¦å·é“ºæ»¡
     if (root->isLeaf) {
         if (bitsAvail < origSize) {
-            std::cerr << "truncated bitstream.\n";
+            reportError(err, "truncated bitstream");
             return false;
         }
         out.assign(static_cast<std::size_t>(origSize), root->data);
         if (!FileWR::writeFile(outPath, out)) {
-            std::cerr << "write error: " << outPath << "\n";
+            reportError(err, "write error: " + outPath.u8string());
             return false;
         }
         return true;
     }
 
-    BitReader br(in, HEADER_SIZE);          // Î»Á÷´ÓÕıÎÄÊ××Ö½Ú¿ªÊ¼
+    BitReader br(in, HEADER_SIZE);          // ä½æµä»æ­£æ–‡é¦–å­—èŠ‚å¼€å§‹
     const Node<Byte>* cur = root;
     Count used = 0;
     while (out.size() < origSize) {
         if (used >= bitsAvail) {
-            std::cerr << "truncated bitstream.\n";
+            reportError(err, "truncated bitstream");
             return false;
         }
         int bit = 0;
         if (!br.readerBit(bit)) {
-            std::cerr << "truncated bitstream.\n";
+            reportError(err, "truncated bitstream");
             return false;
         }
         ++used;
 
         cur = bit ? cur->right : cur->left;
         if (!cur) {
-            std::cerr << "corrupt bitstream.\n";
+            reportError(err, "corrupt bitstream");
             return false;
         }
         if (cur->isLeaf) {
@@ -259,7 +295,7 @@ bool decompressFile(const std::string& inPath, const std::string& outPath)
     }
 
     if (!FileWR::writeFile(outPath, out)) {
-        std::cerr << "write error: " << outPath << "\n";
+        reportError(err, "write error: " + outPath.u8string());
         return false;
     }
     return true;
